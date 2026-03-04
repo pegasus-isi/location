@@ -30,7 +30,7 @@ import socket
 import subprocess
 import time
 import hashlib
-from datetime import datetime, date, time, timezone
+from datetime import datetime, date, timezone
 from logging.config import dictConfig
 from pprint import pprint, pformat
 
@@ -81,12 +81,12 @@ def es(origdata):
 
     # Send the POST request
     try:
-        response = requests.post(url, headers=headers, data=json.dumps(data))
+        response = requests.post(url, headers=headers, data=json.dumps(data), timeout=15)
         response.raise_for_status()  # Raise HTTPError for bad responses (4xx or 5xx)
     except requests.exceptions.RequestException as e:
-        print(f"Error: {e}")
+        log.error(f"Error during Elasticsearch request: {e}")
     except Exception as e:
-        print(f"An unexpected error occurred: {e}")
+        log.error(f"An unexpected error occurred: {e}")
 
 
 def subdomain(ip):
@@ -118,6 +118,8 @@ def subdomain(ip):
 @app.get("/")
 def home(request: Request, register: bool = True):
 
+    t_next = int(time.time())
+
     # create a base data package
     data = {
         "ip": "N/A",
@@ -138,19 +140,29 @@ def home(request: Request, register: bool = True):
 
     # geoip lookup
     url = f"https://data.isi.edu/geoip/{client_ip}"
-    response = requests.get(url)
-    if response.status_code == 200:
-        j = response.json()
-        if "asnOrganization" in j:
-            data["organization"] = j["asnOrganization"]
-        for attr in [ \
-                "latitude", \
-                "longitude" \
-            ]:
-            if attr in j:
-                data[attr] = j[attr]
+    try:
+        response = requests.get(url, timeout=15)
+        if response.status_code == 200:
+            j = response.json()
+            if "asnOrganization" in j:
+                data["organization"] = j["asnOrganization"]
+            for attr in [ \
+                    "latitude", \
+                    "longitude" \
+                ]:
+                if attr in j:
+                    data[attr] = j[attr]
+    except Exception as e:
+        log.error(f"Error during geoip lookup: {e}")
+        pass
+
+    t_geoip = int(time.time()) - t_next
+    t_next = int(time.time())
 
     data["subdomain"] = subdomain(data["ip"])
+
+    t_dns = int(time.time()) - t_next
+    t_next = int(time.time())
 
     # if we have lat/lon, also include a geohash
     try:
@@ -168,6 +180,10 @@ def home(request: Request, register: bool = True):
     else:
         log.info("Skipping registering this job on the request of the client")
 
+    t_es = int(time.time()) - t_next
+    t_next = int(time.time())
+
+    log.info(f"Timing geoip={t_geoip}s dns={t_dns}s es={t_es}s")
     log.info(data)
 
     # want to output yaml
