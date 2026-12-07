@@ -1,4 +1,4 @@
-FROM debian:12
+FROM debian:13
 
 RUN export DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true && \
     apt update && apt install -y --no-install-recommends \
@@ -11,7 +11,7 @@ RUN export DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true && \
 
 RUN python3 -m venv /opt/venv && \
     . /opt/venv/bin/activate && \
-    python3 -m pip install elasticsearch python-geohash
+    python3 -m pip install opensearch-py python-geohash
 
 COPY app/ /opt/app
 

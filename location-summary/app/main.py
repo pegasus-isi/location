@@ -3,7 +3,7 @@
 import random
 import sys
 
-from elasticsearch import Elasticsearch
+from opensearchpy import OpenSearch
 import os
 from datetime import datetime, timedelta
 import hashlib
@@ -139,7 +139,7 @@ def transform(data):
         data['tags'] = ''
 
 
-def insert(data, day, es_client):
+def insert(data, day, os_client):
     """
     Insert the transformed data into the database.
     """
@@ -154,10 +154,10 @@ def insert(data, day, es_client):
     id = hashlib.sha256(id_string.encode('utf-8')).hexdigest()
 
     index_name = f"aggregated-job-locations-{ts_year}"
-    es_client.index(index=index_name, id=id, document=data)
+    os_client.index(index=index_name, id=id, body=data)
 
 
-def process_day(day, es_client):
+def process_day(day, os_client):
     
     dayplus1 = day + timedelta(days=1)
     body = {
@@ -194,6 +194,10 @@ def process_day(day, es_client):
                                     "longitude",
                                 ]
                             },
+                            # explicit sort: score-sorted top_hits under
+                            # multi_terms hits a NullPointerException in
+                            # OpenSearch 3.9 (scorer is null)
+                            "sort": [{"timestamp": {"order": "desc"}}],
                             "size": 1
                         }
                     }
@@ -202,10 +206,12 @@ def process_day(day, es_client):
         },
         "size": 0  # Set size to 0 to only get aggregation results
     }
-    resp = es_client.search(
+    resp = os_client.search(
         index="job-locations-*",
         body=body
     )
+    if resp['_shards'].get('failed'):
+        raise Exception(f"Search for {day.strftime('%Y-%m-%d')} had shard failures: {resp['_shards'].get('failures')}")
     print(f"\n\nJobs for {day.strftime('%Y-%m-%d')}: {resp['hits']['total']['value']}")
     
     # massage the data into simple records, and insert into new index
@@ -224,35 +230,38 @@ def process_day(day, es_client):
 
             pprint(data)
     
-            insert(data, day, es_client)
+            insert(data, day, os_client)
 
 
 if __name__ == "__main__":
     # Example usage
-    es_url = os.getenv('ES_URL', 'localhost')
-    es_user = os.getenv('ES_USER', None)
-    es_password = os.getenv('ES_PASSWORD', None)
+    os_url = os.getenv('OPENSEARCH_URL', 'http://opensearch.opensearch:9200')
+    os_user = os.getenv('OPENSEARCH_USER', None)
+    os_password = os.getenv('OPENSEARCH_PASSWORD', None)
+    os_verify_certs = os.getenv('OPENSEARCH_VERIFY_CERTS', 'false').lower() in ('1', 'true', 'yes')
 
-    es_client = Elasticsearch(
-        es_url,
-        basic_auth=(es_user, es_password),
-        request_timeout=500
+    os_client = OpenSearch(
+        hosts=[os_url],
+        http_auth=(os_user, os_password) if os_user and os_password else None,
+        verify_certs=os_verify_certs,
+        ssl_show_warn=os_verify_certs,
+        timeout=500
     )
     
-    if not es_client.ping():
-        raise Exception(f"Elasticsearch cluster {es_url} is down!")
+    if not os_client.ping():
+        raise Exception(f"OpenSearch cluster {os_url} is down!")
      
     # always process the last 8 days
     for i in range(8):
         day = datetime.now() - timedelta(days=i)
-        process_day(day, es_client)
+        process_day(day, os_client)
    
     # and a few random days in the past, to apply any changes to
     # the transformation function
     for i in range(10):
         days_ago = random.randint(5, 365*3)
         day = datetime.now() - timedelta(days=i*30)
-        process_day(day, es_client)
+        process_day(day, os_client)
     
    
     

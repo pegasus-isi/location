@@ -1,4 +1,4 @@
-FROM debian:12
+FROM debian:13
 
 RUN export DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true && \
     apt update && apt install -y --no-install-recommends \

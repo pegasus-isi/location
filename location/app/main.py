@@ -65,9 +65,19 @@ log = logging.getLogger('mylogger')
 app = FastAPI()
 
 
-def es(origdata):
+# OpenSearch connection details, passed in via the environment
+OPENSEARCH_URL = os.getenv("OPENSEARCH_URL", "http://opensearch.opensearch:9200").rstrip("/")
+OPENSEARCH_USER = os.getenv("OPENSEARCH_USER")
+OPENSEARCH_PASSWORD = os.getenv("OPENSEARCH_PASSWORD")
+OPENSEARCH_VERIFY_CERTS = os.getenv("OPENSEARCH_VERIFY_CERTS", "false").lower() in ("1", "true", "yes")
+if not OPENSEARCH_VERIFY_CERTS:
+    import urllib3
+    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-    # make a copy so we can add to it for es
+
+def opensearch(origdata):
+
+    # make a copy so we can add to it for opensearch
     data = origdata.copy()
 
     d = datetime.now(timezone.utc)
@@ -75,16 +85,20 @@ def es(origdata):
 
     data["timestamp"] = d.isoformat()
 
-    # Elasticsearch connection details
-    url = f"http://elasticsearch.elasticsearch:9200/job-locations-{idate}/_doc"
+    url = f"{OPENSEARCH_URL}/job-locations-{idate}/_doc"
     headers = {"Content-Type": "application/json"}
+
+    auth = None
+    if OPENSEARCH_USER and OPENSEARCH_PASSWORD:
+        auth = (OPENSEARCH_USER, OPENSEARCH_PASSWORD)
 
     # Send the POST request
     try:
-        response = requests.post(url, headers=headers, data=json.dumps(data), timeout=15)
+        response = requests.post(url, headers=headers, data=json.dumps(data),
+                                 auth=auth, verify=OPENSEARCH_VERIFY_CERTS, timeout=15)
         response.raise_for_status()  # Raise HTTPError for bad responses (4xx or 5xx)
     except requests.exceptions.RequestException as e:
-        log.error(f"Error during Elasticsearch request: {e}")
+        log.error(f"Error during OpenSearch request: {e}")
     except Exception as e:
         log.error(f"An unexpected error occurred: {e}")
 
@@ -174,16 +188,16 @@ def home(request: Request, register: bool = True):
     except:
         pass
 
-    # also insert into es
+    # also insert into opensearch
     if register:
-        es(data)
+        opensearch(data)
     else:
         log.info("Skipping registering this job on the request of the client")
 
-    t_es = int(time.time()) - t_next
+    t_os = int(time.time()) - t_next
     t_next = int(time.time())
 
-    log.info(f"Timing geoip={t_geoip}s dns={t_dns}s es={t_es}s")
+    log.info(f"Timing geoip={t_geoip}s dns={t_dns}s opensearch={t_os}s")
     log.info(data)
 
     # want to output yaml
